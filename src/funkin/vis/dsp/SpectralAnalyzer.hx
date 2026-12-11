@@ -199,16 +199,17 @@ class SpectralAnalyzer
 		var signal = getSignal(segment, audioSource.buffer.bitsPerSample);
 
 		if (audioSource.buffer.channels > 1) {
-			var mixed = new Array<Float>();
-			mixed.resize(Std.int(signal.length / audioSource.buffer.channels));
-			for (i in 0...mixed.length) {
-				mixed[i] = 0.0;
+			var mixedLength = Std.int(signal.length / audioSource.buffer.channels);
+			// Reused across calls: getLevels() runs every frame, so a fresh Array here is pure garbage
+			if (mixedBuffer.length != mixedLength) mixedBuffer.resize(mixedLength);
+			for (i in 0...mixedLength) {
+				var sum:Float = 0.0;
 				for (c in 0...audioSource.buffer.channels) {
-					mixed[i] += 0.7 * signal[i*audioSource.buffer.channels+c];
+					sum += 0.7 * signal[i*audioSource.buffer.channels+c];
 				}
-                mixed[i] *= blackmanWindow[i];
+				mixedBuffer[i] = sum * blackmanWindow[i];
 			}
-			signal = mixed;
+			signal = mixedBuffer;
 		}
 
 		var range = 16;
@@ -250,6 +251,8 @@ class SpectralAnalyzer
 
     // Prevents a memory leak by reusing array
     var _buffer:Array<Float> = [];
+    // Same for the channel mixdown buffer
+    var mixedBuffer:Array<Float> = [];
 	function getSignal(data:lime.utils.UInt8Array, bitsPerSample:Int):Array<Float>
     {
         switch(bitsPerSample)
