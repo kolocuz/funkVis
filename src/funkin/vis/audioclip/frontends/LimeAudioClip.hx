@@ -1,6 +1,5 @@
 package funkin.vis.audioclip.frontends;
 
-import flixel.FlxG;
 import flixel.math.FlxMath;
 import funkin.vis.AudioBuffer;
 import lime.media.AudioSource;
@@ -20,9 +19,11 @@ class LimeAudioClip implements funkin.vis.AudioClip
 	public var audioBuffer(default, null):AudioBuffer;
     public var currentFrame(get, never):Int;
 	public var source:Dynamic;
+	private var audioSource:AudioSource;
 
 	public function new(audioSource:AudioSource)
 	{
+		this.audioSource = audioSource;
 		var data:lime.utils.UInt16Array = cast audioSource.buffer.data;
 		
 		#if web
@@ -45,6 +46,10 @@ class LimeAudioClip implements funkin.vis.AudioClip
 		dataLength = audioBuffer.data.length;
 		#end
 
-		return Std.int(FlxMath.remapToRange(FlxG.sound.music.time, 0, FlxG.sound.music.length, 0, dataLength));
+		if (audioSource == null || audioSource.length <= 0 || dataLength <= 0) {
+			return 0;
+		}
+
+		return Std.int(FlxMath.remapToRange(audioSource.currentTime, 0, audioSource.length, 0, dataLength));
 	}
 }

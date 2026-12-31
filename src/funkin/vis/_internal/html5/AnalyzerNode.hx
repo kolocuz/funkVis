@@ -17,6 +17,8 @@ class AnalyzerNode
     public var maxDecibels:Float = -30;
     public var minDecibels:Float = -100;
     public var fftSize:Int = 2048;
+
+    private var _floatFrequencyData:js.lib.Float32Array;
     #end
 
     // #region yoooo
@@ -39,12 +41,14 @@ class AnalyzerNode
     public function getFloatFrequencyData():Array<Float>
     {
         #if lime_howlerjs
-        var array:js.lib.Float32Array = new js.lib.Float32Array(analyzer.frequencyBinCount);
         analyzer.fftSize = fftSize;
         analyzer.minDecibels = minDecibels;
         analyzer.maxDecibels = maxDecibels;
-        analyzer.getFloatFrequencyData(array);
-        return cast array;
+        if (_floatFrequencyData == null || _floatFrequencyData.length != analyzer.frequencyBinCount) {
+            _floatFrequencyData = new js.lib.Float32Array(analyzer.frequencyBinCount);
+        }
+        analyzer.getFloatFrequencyData(_floatFrequencyData);
+        return cast _floatFrequencyData;
         #end
         return [];
     }

@@ -37,6 +37,7 @@ class Signal {
 		?threshold:Float,
 		?minHeight:Float
 	) : Array<Int> {
+		if (y.length == 0) return [];
 		threshold = threshold == null ? 0.0 : Math.abs(threshold);
 		minHeight = minHeight == null ? Signal.min(y) : minHeight;
 
@@ -87,24 +88,32 @@ class Signal {
 	/**
 		Returns the global maximum.
 	**/
-	public static function max(y:Array<Float>) : Float
+	public static function max(y:Array<Float>) : Float {
+		if (y.length == 0) return 0.0;
 		return y.fold(Math.max, y[0]);
+	}
 
 	/**
 		Returns the global maximum's index.
 	**/
-	public static function maxi(y:Array<Float>) : Int
+	public static function maxi(y:Array<Float>) : Int {
+		if (y.length == 0) return -1;
 		return y.foldi((yi, m, i) -> yi > y[m] ? i : m, 0);
+	}
 
 	/**
 		Returns the global minimum.
 	**/
-	public static function min(y:Array<Float>) : Float
+	public static function min(y:Array<Float>) : Float {
+		if (y.length == 0) return 0.0;
 		return y.fold(Math.min, y[0]);
+	}
 
 	/**
 		Returns the global minimum's index.
 	**/
-	public static function mini(y:Array<Float>) : Int
+	public static function mini(y:Array<Float>) : Int {
+		if (y.length == 0) return -1;
 		return y.foldi((yi, m, i) -> yi < y[m] ? i : m, 0);
+	}
 }

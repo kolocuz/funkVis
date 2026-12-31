@@ -45,6 +45,7 @@ abstract OffsetArray<T>({
 		the left if negative) in **circular** fashion (no elements discarded).
 	**/
 	public static function circShift<T>(array:Array<T>, n:Int) : Array<T> {
+		if (array.length == 0) return [];
 		if (n < 0) return circShift(array, array.length + n);
 
 		var shifted = new Array<T>();

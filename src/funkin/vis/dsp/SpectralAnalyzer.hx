@@ -4,7 +4,6 @@ import flixel.FlxG;
 import flixel.math.FlxMath;
 import funkin.vis._internal.html5.AnalyzerNode;
 import funkin.vis.audioclip.frontends.LimeAudioClip;
-import grig.audio.FFT;
 import grig.audio.FFTVisualization;
 import lime.media.AudioSource;
 
@@ -51,15 +50,21 @@ class SpectralAnalyzer
     private var htmlAnalyzer:AnalyzerNode;
     private var bars:Array<BarObject> = [];
     #else
-    private var fft:FFT;
+    private var fft:grig.audio.FFT;
 	private var vis = new FFTVisualization();
     private var barHistories = new Array<RecentPeakFinder>();
     private var blackmanWindow = new Array<Float>();
+    private var mixedBuffer:Array<Float> = [];
     #end
+
+    static inline function clampInt(value:Int, min:Int, max:Int):Int
+    {
+        return value < min ? min : (value > max ? max : value);
+    }
 
     private function freqToBin(freq:Float, mathType:MathType = Round):Int
     {
-        var bin = freq * fftN2 / audioClip.audioBuffer.sampleRate;
+        var bin = freq * (fftN2 * 2) / audioClip.audioBuffer.sampleRate;
         return switch (mathType) {
             case Round: Math.round(bin);
             case Floor: Math.floor(bin);
@@ -72,29 +77,31 @@ class SpectralAnalyzer
     {
         var maxValue = maxDb;
         var minValue = minDb;
+        if (maxValue == minValue) {
+            return 0.0;
+        }
 
         return clamp((value - minValue) / (maxValue - minValue), 0, 1);
     }
 
     function calcBars(barCount:Int, peakHold:Int)
     {
+        if (barCount < 1) barCount = 1;
         #if web
         bars = [];
-        var logStep = (LogHelper.log10(maxFreq) - LogHelper.log10(minFreq)) / (barCount);
+        if (minFreq <= 0) minFreq = 1;
+        if (maxFreq <= minFreq) maxFreq = minFreq * 2;
 
-        var scaleMin:Float = Scaling.freqScaleLog(minFreq);
-        var scaleMax:Float = Scaling.freqScaleLog(maxFreq);
-
-        var curScale:Float = scaleMin;
-
-        // var stride = (scaleMax - scaleMin) / bands;
+        var minLog = LogHelper.log10(minFreq);
+        var maxLog = LogHelper.log10(maxFreq);
+        var logStep = (maxLog - minLog) / barCount;
 
         for (i in 0...barCount)
         {
-            var curFreq:Float = Math.pow(10, LogHelper.log10(minFreq) + (logStep * i));
+            var curFreq:Float = Math.pow(10, minLog + (logStep * i));
 
             var freqLo:Float = curFreq;
-            var freqHi:Float = Math.pow(10, LogHelper.log10(minFreq) + (logStep * (i + 1)));
+            var freqHi:Float = Math.pow(10, minLog + (logStep * (i + 1)));
 
             var binLo = freqToBin(freqLo, Floor);
             var binHi = freqToBin(freqHi);
@@ -109,23 +116,30 @@ class SpectralAnalyzer
                 });
         }
 
-        if (bars[0].freqLo < minFreq)
+        if (bars.length > 0 && bars[0].freqLo < minFreq)
         {
             bars[0].freqLo = minFreq;
             bars[0].binLo = freqToBin(minFreq, Floor);
         }
 
-        if (bars[bars.length - 1].freqHi > maxFreq)
+        if (bars.length > 0 && bars[bars.length - 1].freqHi > maxFreq)
         {
             bars[bars.length - 1].freqHi = maxFreq;
             bars[bars.length - 1].binHi = freqToBin(maxFreq, Floor);
+        }
+
+        var maxBin = fftN2;
+        for (bar in bars)
+        {
+            bar.binLo = clampInt(bar.binLo, 0, maxBin);
+            bar.binHi = clampInt(bar.binHi, 0, maxBin);
         }
         #else
         if (barCount > barHistories.length) {
             barHistories.resize(barCount);
         }
         for (i in 0...barCount) {
-            if (barHistories[i] == null) barHistories[i] = new RecentPeakFinder();
+            if (barHistories[i] == null) barHistories[i] = new RecentPeakFinder(peakHold);
         }
         #end
     }
@@ -133,7 +147,7 @@ class SpectralAnalyzer
     function resizeBlackmanWindow(size:Int)
     {
         #if !web
-        if (blackmanWindow.length == size) return;
+        if (size <= 1 || blackmanWindow.length == size) return;
         blackmanWindow.resize(size);
         for (i in 0...size) {
             blackmanWindow[i] = calculateBlackmanWindow(i, size);
@@ -145,18 +159,18 @@ class SpectralAnalyzer
 	{
         this.audioSource = audioSource;
 		this.audioClip = new LimeAudioClip(audioSource);
-		this.barCount = barCount;
+		this.barCount = barCount < 1 ? 1 : barCount;
         this.maxDelta = maxDelta;
         this.peakHold = peakHold;
 
         #if web
         htmlAnalyzer = new AnalyzerNode(audioClip);
+        set_fftN(fftN);
+        set_minDb(minDb);
+        set_maxDb(maxDb);
         #else
-        fft = new FFT(fftN);
+        set_fftN(fftN);
         #end
-
-        calcBars(barCount, peakHold);
-        resizeBlackmanWindow(fftN);
 	}
 
 	public function getLevels(?levels:Array<Bar>):Array<Bar>
@@ -164,11 +178,12 @@ class SpectralAnalyzer
         if(levels == null) levels = new Array<Bar>();
         #if web
         var amplitudes:Array<Float> = htmlAnalyzer.getFloatFrequencyData();
+        var maxBin = amplitudes.length;
 
         for (i in 0...bars.length) {
             var bar = bars[i];
-            var binLo = bar.binLo;
-            var binHi = bar.binHi;
+            var binLo = clampInt(bar.binLo, 0, maxBin);
+            var binHi = clampInt(bar.binHi, 0, maxBin);
 
             var value:Float = minDb;
             for (j in (binLo + 1)...(binHi)) {
@@ -178,6 +193,13 @@ class SpectralAnalyzer
             // this isn't for clamping, it's to get a value
             // between 0 and 1!
             value = normalizedB(value);
+
+            var lastValue = bar.recentValues.lastValue;
+            if (maxDelta > 0.0) {
+                var delta = clamp(value - lastValue, -1 * maxDelta, maxDelta);
+                value = lastValue + delta;
+            }
+
             bar.recentValues.push(value);
             var recentPeak = bar.recentValues.peak;
 
@@ -191,24 +213,32 @@ class SpectralAnalyzer
 
         return levels;
         #else
-        var numOctets = Std.int(audioSource.buffer.bitsPerSample / 8);
+        var bitsPerSample = audioSource.buffer.bitsPerSample;
+        var numOctets = Std.int(bitsPerSample / 8);
+        if (bitsPerSample <= 0 || numOctets <= 0) {
+            levels.resize(0);
+            return levels;
+        }
 		var wantedLength = fftN * numOctets * audioSource.buffer.channels;
 		var startFrame = audioClip.currentFrame;
         startFrame -= startFrame % numOctets;
 		var segment = audioSource.buffer.data.subarray(startFrame, min(startFrame + wantedLength, audioSource.buffer.data.length));
-		var signal = getSignal(segment, audioSource.buffer.bitsPerSample);
+		var signal = getSignal(segment, bitsPerSample);
 
 		if (audioSource.buffer.channels > 1) {
-			var mixed = new Array<Float>();
-			mixed.resize(Std.int(signal.length / audioSource.buffer.channels));
-			for (i in 0...mixed.length) {
-				mixed[i] = 0.0;
+			mixedBuffer.resize(Std.int(signal.length / audioSource.buffer.channels));
+			for (i in 0...mixedBuffer.length) {
+				mixedBuffer[i] = 0.0;
 				for (c in 0...audioSource.buffer.channels) {
-					mixed[i] += 0.7 * signal[i*audioSource.buffer.channels+c];
+					mixedBuffer[i] += 0.7 * signal[i*audioSource.buffer.channels+c];
 				}
-                mixed[i] *= blackmanWindow[i];
+                if (i < blackmanWindow.length) mixedBuffer[i] *= blackmanWindow[i];
 			}
-			signal = mixed;
+			signal = mixedBuffer;
+		} else {
+			for (i in 0...signal.length) {
+				if (i < blackmanWindow.length) signal[i] *= blackmanWindow[i];
+			}
 		}
 
 		var range = 16;
@@ -223,7 +253,7 @@ class SpectralAnalyzer
         levels.resize(bars.length-1);
         for (i in 0...bars.length-1) {
 
-            if (barHistories[i] == null) barHistories[i] = new RecentPeakFinder();
+            if (barHistories[i] == null) barHistories[i] = new RecentPeakFinder(peakHold);
             var recentValues = barHistories[i];
             var value = bars[i] / range;
 
@@ -257,7 +287,7 @@ class SpectralAnalyzer
             case 8:
                 _buffer.resize(data.length);
                 for (i in 0...data.length)
-                    _buffer[i] = data[i] / 128.0;
+                    _buffer[i] = (data[i] - 128) / 128.0;
 
             case 16:
                 _buffer.resize(Std.int(data.length / 2));
@@ -274,9 +304,11 @@ class SpectralAnalyzer
                 for (i in 0..._buffer.length)
                     _buffer[i] = data.getInt32(i * 4) / 2147483647.0;
 
-            default: trace('Unknown integer audio format');
+            default:
+                trace('Unknown integer audio format');
+                _buffer.resize(0);
         }
-        return _buffer;
+        return _buffer.copy();
     }
 
     @:generic
@@ -287,6 +319,7 @@ class SpectralAnalyzer
 
     static function calculateBlackmanWindow(n:Int, fftN:Int)
     {
+        if (fftN <= 1) return 0.0;
 		return 0.42 - 0.50 * Math.cos(2 * Math.PI * n / (fftN - 1)) + 0.08 * Math.cos(4 * Math.PI * n / (fftN - 1));
     }
 
@@ -301,7 +334,7 @@ class SpectralAnalyzer
         minDb = value;
 
         #if web
-        htmlAnalyzer.minDecibels = value;
+        if (htmlAnalyzer != null) htmlAnalyzer.minDecibels = value;
         #end
 
         return value;
@@ -312,7 +345,7 @@ class SpectralAnalyzer
         maxDb = value;
 
         #if web
-        htmlAnalyzer.maxDecibels = value;
+        if (htmlAnalyzer != null) htmlAnalyzer.maxDecibels = value;
         #end
 
         return value;
@@ -320,18 +353,20 @@ class SpectralAnalyzer
 
     function set_fftN(value:Int):Int
     {
-        fftN = value;
+        if (value < 4) value = 4;
         var pow2 = FFT.nextPow2(value);
+        if (pow2 < 4) pow2 = 4;
+        fftN = pow2;
         fftN2 = Std.int(pow2 / 2);
 
         #if web
-        htmlAnalyzer.fftSize = pow2;
+        if (htmlAnalyzer != null) htmlAnalyzer.fftSize = pow2;
         #else
-        fft = new FFT(value);
+        fft = new grig.audio.FFT(pow2);
         #end
 
         calcBars(barCount, peakHold);
-        resizeBlackmanWindow(fftN);
+        resizeBlackmanWindow(pow2);
         return pow2;
     }
 }
